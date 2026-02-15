@@ -8,6 +8,7 @@ import math
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 __all__ = (
     "CBAM",
@@ -24,6 +25,7 @@ __all__ = (
     "LightConv",
     "RepConv",
     "SpatialAttention",
+    "PConv"
 )
 
 
@@ -667,3 +669,28 @@ class Index(nn.Module):
             (torch.Tensor): Selected tensor.
         """
         return x[self.index]
+
+
+# --------------------------- 1. 修复版 PConv 模块 (兼容YOLOv8动态通道) ---------------------------
+class PConv(nn.Module):
+    """严格按论文实现的PConv：部分卷积+通道拆分"""
+
+    def __init__(self, split_ratio=0.25, g=1):
+        super().__init__()
+        self.split_ratio = split_ratio
+        self.g = g
+
+    def forward(self, x):
+        b, c, h, w = x.shape
+        conv_ch = max(1, round(c * self.split_ratio))
+        identity_ch = c - conv_ch
+
+        # 通道拆分（严格按论文）
+        x_conv, x_identity = torch.split(x, [conv_ch, identity_ch], dim=1)
+        # 3x3分组卷积（论文原版）
+        conv = nn.Conv2d(conv_ch, conv_ch, 3, 1, 1, groups=min(self.g, conv_ch), bias=False).to(x.device)
+        bn = nn.BatchNorm2d(conv_ch).to(x.device)
+        act = nn.SiLU(inplace=True)
+
+        x_conv = act(bn(conv(x_conv)))
+        return torch.cat([x_conv, x_identity], dim=1)

@@ -59,6 +59,7 @@ from .block import (
     ResNetLayer,
     SCDown,
     TorchVision,
+    C2f_FE
 )
 from .conv import (
     CBAM,
@@ -75,6 +76,7 @@ from .conv import (
     LightConv,
     RepConv,
     SpatialAttention,
+    PConv,
 )
 from .head import (
     OBB,
@@ -187,4 +189,6 @@ __all__ = (
     "YOLOESegment",
     "YOLOESegment26",
     "v10Detect",
+    "C2f_FE",
+    "PConv",
 )

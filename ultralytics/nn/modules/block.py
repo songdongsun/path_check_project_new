@@ -9,7 +9,7 @@ import torch.nn.functional as F
 
 from ultralytics.utils.torch_utils import fuse_conv_and_bn
 
-from .conv import Conv, DWConv, GhostConv, LightConv, RepConv, autopad
+from .conv import Conv, DWConv, GhostConv, LightConv, RepConv, autopad, PConv
 from .transformer import TransformerBlock
 
 __all__ = (
@@ -52,7 +52,124 @@ __all__ = (
     "ResNetLayer",
     "SCDown",
     "TorchVision",
+    "C2f_FE"
 )
+
+from ...utils.ops import make_divisible
+
+
+# ---------------------------  EMA 高效多尺度注意力 (论文原版) ---------------------------
+class EMA(nn.Module):
+    """
+    100%还原论文EMA逻辑 + 维度修复：
+    核心修复：Matmul后通过插值还原尺寸，而非直接view
+    """
+
+    def __init__(self, g=32, fusion_mode="mul"):
+        super().__init__()
+        self.g = g
+        self.fusion_mode = fusion_mode
+        self.softmax = nn.Softmax(dim=-1)
+        self.sigmoid = nn.Sigmoid()
+
+    def forward(self, x):
+        b, c, h, w = x.shape  # 原始尺寸：比如[1,8,64,64]
+
+        # --------------------------- Step1: 论文原版Conv分支 ---------------------------
+        conv_branch = nn.Conv2d(c, c, 1, bias=False).to(x.device)
+        x_conv = conv_branch(x)  # [1,8,64,64]
+        x_conv_pool = F.adaptive_avg_pool2d(x_conv, 1)  # [1,8,1,1]
+        x_conv_softmax = self.softmax(x_conv_pool.view(b, c, -1)).view(b, c, 1, 1)  # [1,8,1,1]
+
+        # --------------------------- Step2: 论文原版XY池化分支 ---------------------------
+        # Y方向池化：保留h，w→1 | [1,8,64,64] → [1,8,64,1]
+        x_y = F.adaptive_avg_pool2d(x, (h, 1))
+        # X方向池化：保留w，h→1 | [1,8,64,64] → [1,8,1,64]
+        x_x = F.adaptive_avg_pool2d(x, (1, w))
+
+        # 展平：[1,8,64,1] → [1,8,64]；[1,8,1,64] → [1,8,64]
+        x_y_flat = x_y.squeeze(-1)  # 移除最后一维，避免多余维度
+        x_x_flat = x_x.squeeze(-2)  # 移除倒数第二维
+
+        # Concat：[1,8,64] + [1,8,64] → [1,8,128]（h+w=64+64=128）
+        x_xy_concat = torch.cat([x_y_flat, x_x_flat], dim=-1)
+
+        # 1x1卷积（Conv1d适配）+ Sigmoid + GroupNorm
+        xy_conv = nn.Conv1d(c, c, 1, bias=False).to(x.device)
+        x_xy_conv = xy_conv(x_xy_concat)  # [1,8,128]
+        x_xy_sig = self.sigmoid(x_xy_conv)
+        x_xy_gn = F.group_norm(x_xy_sig, num_groups=self.g)  # [1,8,128]
+
+        # --------------------------- Step3: 论文原版交叉Matmul（修复维度） ---------------------------
+        # 维度重塑：保证Matmul匹配（[b,c,m] × [b,c,1] → [b,c,m]）
+        x_xy_gn_reshaped = x_xy_gn.unsqueeze(-1)  # [1,8,128,1]
+        x_conv_softmax_reshaped = x_conv_softmax.permute(0, 1, 3, 2)  # [1,8,1,1]
+
+        # XY分支 × Conv分支：[1,8,128,1] × [1,8,1,1] → [1,8,128,1]
+        x_xy_matmul = torch.matmul(x_xy_gn_reshaped, x_conv_softmax_reshaped)
+        x_xy_matmul = x_xy_matmul.squeeze(-1)  # [1,8,128]
+
+        # 【核心修复】：通过插值还原到原始尺寸（论文隐含步骤）
+        # 先reshape为[1,8, h+w, 1] → 插值为[1,8, h, w]
+        x_xy_matmul = x_xy_matmul.view(b, c, h + w, 1)  # [1,8,128,1]
+        x_xy_matmul = F.interpolate(x_xy_matmul, size=(h, w), mode='nearest')  # [1,8,64,64]
+
+        # Conv分支 × XY分支（同样修复维度）
+        x_conv_flat = x_conv.view(b, c, -1).unsqueeze(-1)  # [1,8,4096,1]
+        x_xy_gn_mean = x_xy_gn.mean(dim=-1, keepdim=True).unsqueeze(-1)  # [1,8,1,1]
+        x_conv_matmul = torch.matmul(x_conv_flat, x_xy_gn_mean)  # [1,8,4096,1]
+        x_conv_matmul = x_conv_matmul.view(b, c, h, w)  # [1,8,64,64]
+
+        # --------------------------- Step4: 论文原版融合 + Re-weight ---------------------------
+        if self.fusion_mode == "mul":
+            re_weight = x_xy_matmul * x_conv_matmul
+        elif self.fusion_mode == "add":
+            re_weight = x_xy_matmul + x_conv_matmul
+        elif self.fusion_mode == "concat":
+            fusion_conv = nn.Conv2d(2 * c, c, 1, bias=False).to(x.device)
+            re_weight = torch.cat([x_xy_matmul, x_conv_matmul], dim=1)
+            re_weight = fusion_conv(re_weight)
+        else:
+            raise ValueError(f"论文支持的fusion_mode: mul/add/concat，当前为{self.fusion_mode}")
+
+        # 最终Re-weight（论文要求）
+        final_conv = nn.Conv2d(c, c, 1, bias=False).to(x.device)
+        final_weight = self.sigmoid(final_conv(re_weight))
+
+        return x * final_weight
+
+# ---------------------------  EMA_Faster_Bottleneck 模块 ---------------------------
+class EMA_Faster_Bottleneck(nn.Module):
+    """严格按论文图3.2的Block结构：PConv → CBS → 3x3Conv → EMA"""
+
+    def __init__(self, c, shortcut=True, g=1, e=0.5, fusion_mode="mul"):
+        super().__init__()
+        self.shortcut = shortcut
+        self.c = c  # 输入通道数（固定，避免动态变化）
+        self.c_ = make_divisible(int(c * e), 8)  # 中间通道数（按YOLOv8规则，但固定）
+        self.g = g
+        self.fusion_mode = fusion_mode
+
+        # 论文原版层顺序（无调整）
+        self.pconv = PConv(split_ratio=0.25, g=g)
+        self.cbs = Conv(c, self.c_, 1, 1, g=g)  # CBS = Conv+BN+SiLU（论文要求）
+        self.conv3x3 = nn.Conv2d(self.c_, self.c_, 3, 1, 1, groups=g, bias=False)
+        self.bn3x3 = nn.BatchNorm2d(self.c_)
+        self.ema = EMA(g=g, fusion_mode=fusion_mode)
+
+        # 残差适配层（论文支持，保证通道匹配）
+        self.shortcut_adapt = Conv(self.c_, c, 1, 1, g=g) if self.c_ != c else nn.Identity()
+
+    def forward(self, x):
+        # 严格按论文顺序执行
+        out = self.pconv(x)  # Step1: PConv
+        out = self.cbs(out)  # Step2: CBS（1x1卷积）
+        out = self.bn3x3(self.conv3x3(out))  # Step3: 3x3Conv+BN
+        out = self.ema(out)  # Step4: EMA（论文核心）
+        out = self.shortcut_adapt(out)  # 通道还原
+
+        # 论文原版残差连接
+        return x + out if self.shortcut else out
 
 
 class DFL(nn.Module):
@@ -2065,3 +2182,22 @@ class RealNVP(nn.Module):
             self.float()
         z, log_det = self.backward_p(x)
         return self.prior.log_prob(z) + log_det
+
+# --------------------------- C2f_FE 最终模块 (继承YOLOv8 C2f) ---------------------------
+class C2f_FE(C2f):
+    def __init__(
+        self,
+        c1,          # 输入通道
+        c2,          # 输出通道
+        n=1,         # Bottleneck数量
+        shortcut=True,  # 残差开关
+        g=1,         # 分组数
+        e=0.5,       # 扩展因子
+        fusion_mode="mul",  # EMA融合方式
+    ):
+        # 调用父类初始化（固定通道计算）
+        super().__init__(c1, c2, n, shortcut, g, e)
+        # 替换为静态Block（无动态维度）
+        self.m = nn.ModuleList(
+            EMA_Faster_Bottleneck(self.c, shortcut, g, e, fusion_mode) for _ in range(n)
+        )
