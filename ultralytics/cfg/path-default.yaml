@@ -1,0 +1,133 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# 全局配置YAML文件，包含YOLO训练、验证、预测、导出的设置和超参数
+# 文档参考：https://docs.ultralytics.com/usage/cfg/
+
+task: detect # (字符串) YOLO任务类型：detect(目标检测)、segment(实例分割)、classify(分类)、pose(姿态估计)、obb(旋转框检测)
+mode: train # (字符串) YOLO运行模式：train(训练)、val(验证)、predict(预测)、export(模型导出)、track(跟踪)、benchmark(性能基准测试)
+
+# 训练设置 -------------------------------------------------------------------------------------------------------
+model: # (字符串，可选) 模型文件路径，如yolov8n.pt(预训练权重)或yolov8n.yaml(模型结构)
+data: # (字符串，可选) 数据集配置文件路径，如coco8.yaml
+epochs: 1 # (整数) 训练轮数；若设置了time参数，该值会被覆盖
+time: # (浮点数，可选) 最大训练时长（小时）；设置后会覆盖epochs参数
+patience: 10 # (整数) 早停机制：验证集指标连续N轮无提升则停止训练
+batch: 16 # (整数) 批次大小；设为-1时自动计算显存允许的最大批次（AutoBatch）
+imgsz: 640 # (整数|列表) 输入图片尺寸：训练/验证用整数（正方形）；预测/导出可用[高,宽]（如[720,1280]）
+save: True # (布尔) 是否保存训练权重和预测结果
+save_period: -1 # (整数) 每N轮保存一次权重；<1时禁用（仅保存最终和最佳权重）
+cache: False # (布尔|字符串) 图片缓存：True/'ram'=缓存到内存，'disk'=缓存到磁盘（加速数据加载）；False=禁用缓存
+device: # (整数|字符串|列表) 计算设备：0/[0,1]=指定GPU，'cpu'/'mps'=CPU/Mac显卡，-1/[-1,-1]=自动选空闲GPU
+workers: 8 # (整数) 数据加载线程数（DDP模式下为每个RANK的线程数）
+project: # (字符串，可选) 结果保存的根目录名称
+name: # (字符串，可选) 实验名称；最终结果保存在'project/name'目录下
+exist_ok: False # (布尔) 若True，覆盖已存在的'project/name'目录；False则自动生成新名称
+pretrained: True # (布尔|字符串) 使用预训练权重：True=用官方预训练权重；字符串=指定自定义权重路径
+optimizer: auto # (字符串) 优化器：SGD(默认)、Adam、Adamax、AdamW、NAdam、RAdam、RMSProp；auto=自动选择
+verbose: True # (布尔) 训练/验证时打印详细日志
+seed: 0 # (整数) 随机种子（保证实验可复现）
+deterministic: True # (布尔) 启用确定性操作（保证复现），但可能降低训练速度
+single_cls: False # (布尔) 将所有类别视为单个类别（适用于单类别数据集）
+rect: False # (布尔) 训练时使用矩形批次；验证时仅mode='val'生效（减少padding，加速训练）
+cos_lr: False # (布尔) 使用余弦学习率调度器（默认是线性衰减）
+close_mosaic: 10 # (整数) 最后N轮禁用mosaic数据增强（避免训练后期不稳定）；0=全程启用
+resume: False # (布尔) 从运行目录的最后一个检查点恢复训练
+amp: True # (布尔) 自动混合精度（AMP）训练；True会先检查AMP兼容性
+fraction: 1.0 # (浮点数) 训练集使用比例（1.0=全部数据，0.5=只用50%）
+profile: False # (布尔) 训练时分析ONNX/TensorRT推理速度（用于日志记录）
+freeze: # (整数|列表，可选) 冻结层：整数=冻结前N层；列表=冻结指定索引的层
+multi_scale: 0.0 # (浮点数) 多尺度训练范围（相对于imgsz的比例）；尺寸会自动取步长的倍数
+compile: False # (布尔|字符串) 启用torch.compile()加速：True="default"，False=禁用；也可设为"reduce-overhead"/"max-autotune-no-cudagraphs"
+
+# 分割任务专属参数
+overlap_mask: True # (布尔) 训练时将实例掩码合并为单个掩码（仅分割任务）
+mask_ratio: 4 # (整数) 掩码下采样比例（仅分割任务）
+
+# 分类任务专属参数
+dropout: 0.0 # (浮点数) 分类头的dropout概率（仅分类任务）
+
+# 验证/测试设置 ----------------------------------------------------------------------------------------------------
+val: True # (布尔) 训练过程中是否运行验证/测试
+split: val # (字符串) 评估用的数据集划分：'val'(验证集)、'test'(测试集)、'train'(训练集)
+save_json: False # (布尔) 将结果保存为COCO JSON格式（用于外部评估工具）
+conf: # (浮点数，可选) 置信度阈值：预测默认0.25，验证默认0.001
+iou: 0.7 # (浮点数) NMS（非极大值抑制）的IoU阈值
+max_det: 300 # (整数) 每张图片的最大检测数量
+half: False # (布尔) 使用半精度（FP16）推理（需GPU支持）
+dnn: False # (布尔) 使用OpenCV DNN进行ONNX推理
+plots: True # (布尔) 训练/验证时保存图表和可视化图片
+end2end: # (布尔，可选) 是否使用端到端头（仅YOLO26/YOLOv10）进行预测/验证/导出
+
+# 预测设置 -----------------------------------------------------------------------------------------------------
+source: # (字符串，可选) 预测数据源：路径/目录/URL/流，如'ultralytics/assets'或'0'(摄像头)
+vid_stride: 1 # (整数) 视频源跳帧读取（每N帧读一次，加速视频推理）
+stream_buffer: False # (布尔) True=缓存所有帧；False=仅保留最新帧（低延迟流推理）
+visualize: False # (布尔) 可视化模型特征（预测）或TP/FP/FN混淆矩阵（验证）
+augment: False # (布尔) 预测时应用测试时增强（TTA）
+agnostic_nms: False # (布尔) 类别无关的NMS（合并不同类别的重复框）
+classes: # (整数|列表[int]，可选) 按类别ID过滤结果，如0或[0,2,3]
+retina_masks: False # (布尔) 使用高分辨率分割掩码（仅分割任务）
+embed: # (列表[int]，可选) 返回指定层索引的特征嵌入
+
+# 可视化设置 ---------------------------------------------------------------------------------------------------
+show: False # (布尔) 在窗口中显示图片/视频（需GUI支持）
+save_frames: False # (布尔) 保存视频预测的单帧图片
+save_txt: False # (布尔) 将结果保存为txt文件（xywh格式）
+save_conf: False # (布尔) 保存结果时附带置信度分数
+save_crop: False # (布尔) 保存预测框的裁剪区域图片
+show_labels: True # (布尔) 在图片上绘制类别标签（如'person'）
+show_conf: True # (布尔) 在图片上绘制置信度值（如'0.99'）
+show_boxes: True # (布尔) 在图片上绘制边界框
+line_width: # (整数，可选) 框的线宽；未设置时按图片尺寸自动缩放
+
+# 导出设置 ------------------------------------------------------------------------------------------------------
+format: torchscript # (字符串) 导出格式：torchscript/onnx/openvino/engine/coreml/saved_model/pb/tflite/edgetpu/tfjs/paddle/mnn/ncnn/imx/rknn/executorch
+keras: False # (布尔) 仅TF SavedModel格式（format=saved_model）；导出时启用Keras层
+optimize: False # (布尔) 仅TorchScript格式；对脚本模型应用移动端优化
+int8: False # (布尔) 导出INT8/PTQ量化（支持openvino/tflite/tfjs/engine/imx）；需校准数据/fraction参数
+dynamic: False # (布尔) 为torchscript/onnx/openvino/engine启用动态形状（支持可变图片尺寸）
+simplify: True # (布尔) 仅ONNX/engine格式；导出前运行图简化器（生成更简洁的ONNX）
+opset: # (整数，可选) 仅ONNX/engine格式；导出的opset版本；未设置时使用测试过的默认值
+workspace: # (浮点数，可选) 仅engine(TensorRT)格式；工作空间大小（GiB），如4
+nms: False # (布尔) 后端支持时将NMS融合到导出模型中；True时conf/iou参数生效（coreml除外不支持agnostic_nms）
+
+# 超参数 ------------------------------------------------------------------------------------------------------
+lr0: 0.001 # (浮点数) 初始学习率（SGD=1e-2，Adam/AdamW=1e-3）
+lrf: 0.01 # (浮点数) 最终学习率比例；最终LR = lr0 * lrf
+momentum: 0.937 # (浮点数) SGD动量或Adam的beta1参数
+weight_decay: 0.0005 # (浮点数) 权重衰减（L2正则化，防止过拟合）
+warmup_epochs: 3.0 # (浮点数) 热身轮数（允许小数）
+warmup_momentum: 0.8 # (浮点数) 热身阶段的初始动量
+warmup_bias_lr: 0.1 # (浮点数) 热身阶段的偏置学习率
+box: 7.5 # (浮点数) 边界框损失权重
+cls: 0.5 # (浮点数) 分类损失权重
+dfl: 1.5 # (浮点数) 分布焦点损失权重
+pose: 12.0 # (浮点数) 姿态损失权重（仅姿态任务）
+kobj: 1.0 # (浮点数) 关键点目标性损失权重（仅姿态任务）
+rle: 1.0 # (浮点数) RLE损失权重（仅姿态任务）
+angle: 1.0 # (浮点数) 旋转角度损失权重（仅obb任务）
+nbs: 64 # (整数) 用于损失归一化的标称批次大小
+hsv_h: 0.015 # (浮点数) HSV色调增强比例
+hsv_s: 0.7 # (浮点数) HSV饱和度增强比例
+hsv_v: 0.4 # (浮点数) HSV明度（亮度）增强比例
+degrees: 0.0 # (浮点数) 旋转角度范围（±度数）
+translate: 0.1 # (浮点数) 平移比例范围（±）
+scale: 0.5 # (浮点数) 缩放比例范围（±）
+shear: 0.0 # (浮点数) 剪切角度范围（±度数）
+perspective: 0.0 # (浮点数) 透视变换比例（0–0.001为典型值）
+flipud: 0.0 # (浮点数) 垂直翻转概率
+fliplr: 0.5 # (浮点数) 水平翻转概率
+bgr: 0.0 # (浮点数) RGB↔BGR通道交换概率
+mosaic: 1.0 # (浮点数) mosaic数据增强概率
+mixup: 0.0 # (浮点数) MixUp数据增强概率
+cutmix: 0.0 # (浮点数) CutMix数据增强概率
+copy_paste: 0.0 # (浮点数) 分割任务的复制粘贴增强概率
+copy_paste_mode: flip # (字符串) 分割任务的复制粘贴策略：flip(翻转)或mixup
+auto_augment: randaugment # (字符串) 分类任务自动增强策略：randaugment/augmix/autoaugment
+erasing: 0.4 # (浮点数) 分类任务随机擦除概率（0–0.9），<1.0生效
+
+# 自定义配置文件 ---------------------------------------------------------------------------------------------------
+cfg: # (字符串，可选) 覆盖默认参数的自定义配置文件路径
+
+# 跟踪器设置 ------------------------------------------------------------------------------------------------------
+tracker: botsort.yaml # (字符串) 跟踪器配置文件：botsort.yaml(默认)或bytetrack.yaml
