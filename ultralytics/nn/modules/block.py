@@ -2193,7 +2193,7 @@ class C2f_FE(C2f):
         shortcut=True,  # 残差开关
         g=1,         # 分组数
         e=0.5,       # 扩展因子
-        fusion_mode="mul",  # EMA融合方式
+        fusion_mode="add",  # EMA融合方式
     ):
         # 调用父类初始化（固定通道计算）
         super().__init__(c1, c2, n, shortcut, g, e)
