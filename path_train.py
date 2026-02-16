@@ -20,6 +20,7 @@ if __name__ == '__main__':
 
     # 前向传播测试（获取原始张量，验证shape）
     # x = torch.randn(1, 3, 640, 640)
+    # x = torch.rand(1, 3, 640, 640)  # rand生成0-1之间的数，无负数
     # model.model.eval()
     # with torch.no_grad():
         #调用底层model，获取原始张量输出
@@ -38,6 +39,6 @@ if __name__ == '__main__':
 
 
     # Train the model with 2 GPUs
-    results = model.train(data="./path_check/path-check.yaml", device=device,optimizer='Adam',cfg="path-default.yaml")
-
-    print(results.results_dict)
+    # results = model.train(data="./path_check/path-check.yaml", device=device,optimizer='Adam',cfg="path-default.yaml")
+    #
+    # print(results.results_dict)

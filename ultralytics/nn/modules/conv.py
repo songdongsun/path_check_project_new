@@ -694,3 +694,47 @@ class PConv(nn.Module):
 
         x_conv = act(bn(conv(x_conv)))
         return torch.cat([x_conv, x_identity], dim=1)
+
+class GSConv(nn.Module):
+    def __init__(self,c1,c2,k=3,s=1,g=1,act=True):
+        super().__init__()
+        # 1. 拆分通道：主分支(SC)生成1/2通道，辅分支(DSC)生成1/2通道
+        self.c_main = c2 // 2  # 主分支通道数
+        self.c_aux = c2 - self.c_main  # 辅分支通道数（兼容奇数通道）
+
+        #SC
+        self.sc = Conv(c1,self.c_main,k,s,g=g,act = act)
+
+        #DSC
+        self.dsc = nn.Sequential(
+            DWConv(self.c_main, self.c_main, k, s=1, act=False),  # 深度卷积（逐通道卷积）
+            Conv(self.c_main, self.c_aux, 1, 1, act=False)  # 逐点卷积（调整通道数，无激活）
+        )
+
+        #channel shuffle
+        self.shuffle_groups = 2
+
+        # 激活函数（最终输出激活，和论文保持一致）
+        self.act = nn.SiLU() if act is True else (act if isinstance(act, nn.Module) else nn.Identity())
+
+    def forward(self, x):
+        #  SC生成主分支特征
+        x_main = self.sc(x)  # [B, c_main, H, W]
+
+        #  DSC生成辅分支特征（输入是SC的输出）
+        x_aux = self.dsc(x_main)  # [B, c_aux, H, W]
+
+        #  Concat（通道维度拼接，恢复到目标通道数c2）
+        x = torch.cat([x_main, x_aux], dim=1)  # [B, c_main+c_aux, H, W] = [B, c2, H, W]
+
+        # Channel Shuffle（通道混洗，融合主/辅分支信息）
+        if self.shuffle_groups > 1:
+            b, c, h, w = x.shape
+            # 分组 → 转置 → 重塑，实现通道混洗
+            x = x.view(b, self.shuffle_groups, c // self.shuffle_groups, h, w)
+            x = x.transpose(1, 2).contiguous()
+            x = x.view(b, c, h, w)
+
+        #  最终激活
+        x = self.act(x)
+        return x

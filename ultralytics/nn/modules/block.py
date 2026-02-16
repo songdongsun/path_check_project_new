@@ -9,7 +9,7 @@ import torch.nn.functional as F
 
 from ultralytics.utils.torch_utils import fuse_conv_and_bn
 
-from .conv import Conv, DWConv, GhostConv, LightConv, RepConv, autopad, PConv
+from .conv import Conv, DWConv, GhostConv, LightConv, RepConv, autopad, PConv, GSConv
 from .transformer import TransformerBlock
 
 __all__ = (
@@ -52,11 +52,83 @@ __all__ = (
     "ResNetLayer",
     "SCDown",
     "TorchVision",
-    "C2f_FE"
+    "C2f_FE",
+    "VOVGSCSP",
 )
 
 from ...utils.ops import make_divisible
 
+class GS_Bottleneck(nn.Module):
+    """
+    严格对齐图(a)的GS bottleneck结构：
+    Input -> [GSConv -> GSConv] + [SC] -> 逐元素相加 -> Output
+    """
+    def __init__(self, c1, c2, k=3, g=1, act=True):
+        super().__init__()
+        # 主路径：GSConv堆叠
+        self.gsconv1 = GSConv(c1, c2 // 2, k, 1, g, act)  # c1 -> c2/2
+        self.gsconv2 = GSConv(c2 // 2, c2, k, 1, g, act)  # c2/2 -> c2
+
+        # 残差路径：SC（标准卷积）
+        self.sc = Conv(c1, c2, 1, 1, act=False)  # c1 -> c2，无激活，保持线性
+
+    def forward(self, x):
+        # 主路径
+        x_main = self.gsconv1(x)
+        x_main = self.gsconv2(x_main)
+
+        # 残差路径
+        x_res = self.sc(x)
+
+        # 逐元素相加
+        return x_main + x_res
+
+class VOVGSCSP(nn.Module):
+    """
+    严格对齐图(b)的VOVGSCSP结构：
+    Input -> [SC] + [SC -> GS bottleneck] -> Concat -> SC -> Output
+    无最终残差连接。
+    """
+    def __init__(self, c1, c2, n=1, g=1, e=0.5, act=True):
+        """
+        Args:
+            c1 (int): 输入通道数
+            c2 (int): 输出通道数
+            n (int): GS bottleneck的重复次数
+            g (int): 分组卷积参数（传递给GSConv）
+            e (float): 通道缩放比例，默认0.5（即c1/2）
+            act (bool | nn.Module): 激活函数
+        """
+        super().__init__()
+        self.c_ = int(c1 * e)  # 分支通道数：c1/2
+
+        # 分支1：旁路SC
+        self.sc_bypass = Conv(c1, self.c_, 1, 1, act=act)
+
+        # 分支2：主增强路径
+        self.sc_main = Conv(c1, self.c_, 1, 1, act=act)  # 主分支前置SC
+        self.bottlenecks = nn.Sequential(
+            *[GS_Bottleneck(self.c_,self.c_, k=3, g=g, act=act) for _ in range(n)]
+        )  # GS bottleneck堆叠
+
+        # 最终融合SC：将拼接后的2*c_通道映射到c2
+        self.sc_final = Conv(2 * self.c_, c2, 1, 1, act=act)
+
+    def forward(self, x):
+        # 分支1：旁路
+        x1 = self.sc_bypass(x)
+
+        # 分支2：主增强
+        x2 = self.sc_main(x)
+        x2 = self.bottlenecks(x2)
+
+        # Concat：拼接两个分支，通道数为 2*c_
+        x_concat = torch.cat([x1, x2], dim=1)
+
+        # 最终SC：映射到目标通道c2
+        out = self.sc_final(x_concat)
+
+        return out
 
 # ---------------------------  EMA 高效多尺度注意力 (论文原版) ---------------------------
 class EMA(nn.Module):

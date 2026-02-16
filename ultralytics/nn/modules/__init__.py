@@ -59,7 +59,8 @@ from .block import (
     ResNetLayer,
     SCDown,
     TorchVision,
-    C2f_FE
+    C2f_FE,
+    VOVGSCSP,
 )
 from .conv import (
     CBAM,
@@ -77,6 +78,7 @@ from .conv import (
     RepConv,
     SpatialAttention,
     PConv,
+    GSConv,
 )
 from .head import (
     OBB,
@@ -191,4 +193,6 @@ __all__ = (
     "v10Detect",
     "C2f_FE",
     "PConv",
+    "GSConv",
+    "VOVGSCSP"
 )
