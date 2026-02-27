@@ -11,3 +11,4 @@ if __name__ == '__main__':
     results = model.train(data="./path_check/path-check.yaml", device=device,optimizer='Adam',cfg="path-default.yaml")
 
     print(results.results_dict)
+    print('a')
